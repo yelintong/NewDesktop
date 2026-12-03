@@ -24,7 +24,7 @@ public class ContextMenuBehavior : Behavior<ListView>
         AssociatedObject.MouseRightButtonUp -= OnRightClick;
     }
 
-    private void OnRightClick(object sender, MouseButtonEventArgs e)
+    private async void OnRightClick(object sender, MouseButtonEventArgs e)
     {
         // 获取点击位置相对于AssociatedObject的坐标
         var position = e.GetPosition(AssociatedObject);
@@ -46,8 +46,12 @@ public class ContextMenuBehavior : Behavior<ListView>
         var itemContainer = (ListBoxItem)hitObject;
         var dataItem = AssociatedObject.ItemContainerGenerator.ItemFromContainer(itemContainer);
     
-        // 检查数据项是否在选中列表中
-        if (!AssociatedObject.SelectedItems.Contains(dataItem)) return;
+        // 右键即选中（和资源管理器一致）
+        if (!AssociatedObject.SelectedItems.Contains(dataItem))
+        {
+            AssociatedObject.SelectedItems.Clear();
+            AssociatedObject.SelectedItems.Add(dataItem);
+        }
 
         // 筛选有效路径（原有逻辑）
         var items = AssociatedObject.SelectedItems
@@ -57,15 +61,26 @@ public class ContextMenuBehavior : Behavior<ListView>
             .ToArray();
         if (items.Length == 0) return;
 
-        // 获取鼠标位置
-        var mousePosition = System.Windows.Forms.Control.MousePosition;
-        var mousePoint = new Point(mousePosition.X, mousePosition.Y);
-    
-        // 获取窗口句柄并显示上下文菜单
+        var clicked = dataItem as IconModel;
+        if (clicked == null || string.IsNullOrEmpty(clicked.Path)) return;
+
+        // 先标记已处理，避免 WPF 自己再弹默认菜单
+        e.Handled = true;
+
+        var (x, y) = NativeMenuClient.CursorPosition();
         var mainWindow = Application.Current.MainWindow;
         var handle = new WindowInteropHelper(mainWindow).Handle;
-        DesktopAttacher.ShowContextMenu(items, mousePoint, handle);
-    
-        e.Handled = true;
+
+        // 被点中的项放第一个，其余保持多选顺序
+        var ordered = items
+            .OrderBy(p => string.Equals(p, clicked.Path, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ToArray();
+
+        // 优先用 explorer 里的系统新菜单；失败时回退老的 IContextMenu3 菜单
+        var result = await NativeMenuClient.ShowAsync(ordered, x, y, handle);
+        if (!result.Opened)
+        {
+            DesktopAttacher.ShowContextMenu(items, new Point(x, y), handle);
+        }
     }
 }
