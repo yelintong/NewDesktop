@@ -1,7 +1,9 @@
 ﻿using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using NewDesktop.Shell;
+using NewDesktop.ViewModels;
 
 namespace NewDesktop;
 
@@ -11,7 +13,14 @@ public partial class MainWindow
     {
         InitializeComponent();
         // Loaded += (s, e) => AttachToDesktop();
-        Loaded += (s, e) => DesktopAttacher.AttachToDesktop(this);
+        Loaded += (s, e) =>
+        {
+            DesktopAttacher.AttachToDesktop(this);
+
+            // 预热原生菜单的隐藏视图，右键时不用等窗口创建
+            if (DataContext is MainViewModel vm)
+                NativeMenuClient.Preload(vm.Icons.Select(i => i.Path));
+        };
     }
 
     private void ss(object sender, System.Windows.DragEventArgs e)
