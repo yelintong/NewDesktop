@@ -25,7 +25,7 @@ public sealed class NativeMenuResult
 public static class NativeMenuClient
 {
     private const uint Magic = 0x314D444E; // 'NDM1'
-    private const string PipeName = "NewDesktop.NativeMenu";
+    private const string PipeName = "NewDesktop.NativeMenu.v2";
 
     private static readonly object Gate = new();
     private static readonly string DllPath = Path.Combine(AppContext.BaseDirectory, "Native", "NativeMenuHost.dll");
@@ -96,61 +96,78 @@ public static class NativeMenuClient
     private static NativeMenuResult Send(uint cmd, string[] paths, int x, int y, IntPtr owner)
     {
         if (paths == null || paths.Length == 0)
-            return new NativeMenuResult { Opened = false, Status = 1 };
+            return Fail();
 
         lock (Gate)
         {
+            // 先直接连；连不上再注入，避免每次请求都先探测管道造成竞态
+            var result = TrySend(cmd, paths, x, y, owner);
+            if (result != null) return result;
+
             if (!EnsureInjected())
-                return new NativeMenuResult { Opened = false, Status = 1 };
+                return Fail();
 
-            try
+            for (int i = 0; i < 20; ++i)
             {
-                using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.None);
-                pipe.Connect(3000);
-
-                using var writer = new BinaryWriter(pipe, Encoding.Unicode, leaveOpen: true);
-                writer.Write(Magic);
-                writer.Write(cmd);
-                writer.Write((uint)Environment.TickCount);
-                writer.Write(x);
-                writer.Write(y);
-                writer.Write((uint)paths.Length);
-                writer.Write((ulong)owner.ToInt64());
-                foreach (var path in paths)
-                {
-                    writer.Write((uint)path.Length);
-                    writer.Write(Encoding.Unicode.GetBytes(path));
-                }
-                writer.Flush();
-
-                using var reader = new BinaryReader(pipe, Encoding.Unicode, leaveOpen: true);
-                if (reader.ReadUInt32() != Magic)
-                    return new NativeMenuResult { Opened = false, Status = 1 };
-                reader.ReadUInt32(); // id
-                uint status = reader.ReadUInt32();
-                string id = Encoding.Unicode.GetString(reader.ReadBytes(256)).TrimEnd('\0');
-                string name = Encoding.Unicode.GetString(reader.ReadBytes(256)).TrimEnd('\0');
-
-                return new NativeMenuResult
-                {
-                    Opened = status == 0,
-                    Status = status,
-                    AutomationId = id,
-                    Name = name,
-                };
+                result = TrySend(cmd, paths, x, y, owner);
+                if (result != null) return result;
+                System.Threading.Thread.Sleep(100);
             }
-            catch
+            return Fail();
+        }
+    }
+
+    private static NativeMenuResult Fail()
+    {
+        return new NativeMenuResult { Opened = false, Status = 1 };
+    }
+
+    private static NativeMenuResult? TrySend(uint cmd, string[] paths, int x, int y, IntPtr owner)
+    {
+        try
+        {
+            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.None);
+            pipe.Connect(500);
+
+            using var writer = new BinaryWriter(pipe, Encoding.Unicode, leaveOpen: true);
+            writer.Write(Magic);
+            writer.Write(cmd);
+            writer.Write((uint)Environment.TickCount);
+            writer.Write(x);
+            writer.Write(y);
+            writer.Write((uint)paths.Length);
+            writer.Write((ulong)owner.ToInt64());
+            foreach (var path in paths)
             {
-                _injectedPid = 0;
-                return new NativeMenuResult { Opened = false, Status = 1 };
+                writer.Write((uint)path.Length);
+                writer.Write(Encoding.Unicode.GetBytes(path));
             }
+            writer.Flush();
+
+            using var reader = new BinaryReader(pipe, Encoding.Unicode, leaveOpen: true);
+            if (reader.ReadUInt32() != Magic)
+                return null;
+            reader.ReadUInt32(); // id
+            uint status = reader.ReadUInt32();
+            string id = Encoding.Unicode.GetString(reader.ReadBytes(256)).TrimEnd('\0');
+            string name = Encoding.Unicode.GetString(reader.ReadBytes(256)).TrimEnd('\0');
+
+            return new NativeMenuResult
+            {
+                Opened = status == 0,
+                Status = status,
+                AutomationId = id,
+                Name = name,
+            };
+        }
+        catch
+        {
+            return null;
         }
     }
 
     private static bool EnsureInjected()
     {
-        if (CanConnect()) return true;
-
         if (!File.Exists(DllPath))
             return false;
 
@@ -161,18 +178,10 @@ public static class NativeMenuClient
         GetWindowThreadProcessId(tray, out uint pid);
         if (pid == 0) return false;
 
-        if (_injectedPid != pid)
-        {
-            if (!RunInjector(pid)) return false;
-            _injectedPid = pid;
-        }
-
-        for (int i = 0; i < 30; ++i)
-        {
-            if (CanConnect()) return true;
-            System.Threading.Thread.Sleep(100);
-        }
-        return false;
+        if (!RunInjector(pid))
+            return false;
+        _injectedPid = pid;
+        return true;
     }
 
     // 用原生小工具注入，避免 .NET 进程直接 WriteProcessMemory 被拒
@@ -196,20 +205,6 @@ public static class NativeMenuClient
             if (p == null) return Inject(pid);
             p.WaitForExit(10000);
             return p.HasExited;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static bool CanConnect()
-    {
-        try
-        {
-            using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.None);
-            pipe.Connect(200);
-            return pipe.IsConnected;
         }
         catch
         {

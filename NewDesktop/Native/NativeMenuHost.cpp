@@ -54,7 +54,7 @@ struct MsgResp
 #pragma pack(pop)
 
 static const UINT32 kMagic = 0x314D444E; // 'NDM1' little-endian
-static const wchar_t* kPipeName = L"\\\\.\\pipe\\NewDesktop.NativeMenu";
+static const wchar_t* kPipeName = L"\\\\.\\pipe\\NewDesktop.NativeMenu.v2";
 
 // ---------------- 全局 ----------------
 static FILE* g_log = nullptr;
@@ -249,6 +249,46 @@ static bool FindSelectedItemRect(IUIAutomation* uia, HWND island, RECT* out)
     return false;
 }
 
+// 被点击的项是第一个选中且带焦点的项，直接用焦点矩形定位，避免名称匹配错项
+static bool FindFocusedItemRect(IUIAutomation* uia, HWND island, RECT* out)
+{
+    if (!uia) return false;
+    ComPtr<IUIAutomationElement> root;
+    if (FAILED(uia->ElementFromHandle(island, &root)) || !root) return false;
+
+    VARIANT ct;
+    VariantInit(&ct);
+    ct.vt = VT_I4;
+    ct.lVal = UIA_ListItemControlTypeId;
+    ComPtr<IUIAutomationCondition> cType;
+    if (FAILED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, ct, &cType)) || !cType)
+        return false;
+
+    VARIANT focus;
+    VariantInit(&focus);
+    focus.vt = VT_BOOL;
+    focus.boolVal = VARIANT_TRUE;
+    ComPtr<IUIAutomationCondition> cFocus;
+    if (FAILED(uia->CreatePropertyCondition(UIA_HasKeyboardFocusPropertyId, focus, &cFocus)) || !cFocus)
+        return false;
+
+    ComPtr<IUIAutomationCondition> cAnd;
+    if (FAILED(uia->CreateAndCondition(cType.Get(), cFocus.Get(), &cAnd)) || !cAnd)
+        return false;
+
+    ComPtr<IUIAutomationElement> item;
+    if (FAILED(root->FindFirst(TreeScope_Descendants, cAnd.Get(), &item)) || !item)
+        return false;
+
+    RECT rc = {};
+    if (SUCCEEDED(item->get_CurrentBoundingRectangle(&rc)))
+    {
+        *out = rc;
+        return true;
+    }
+    return false;
+}
+
 // ---------------- 打开隐藏视图 ----------------
 static bool OpenFileView(const std::wstring& path, HWND owner, HWND* cab, HWND* island, int timeoutMs)
 {
@@ -334,25 +374,6 @@ static bool EnsureView(const std::wstring& path, HWND owner, ViewEntry* out)
     Log(L"[cache] new view folder=%s cab=%p island=%p cost=%llums",
         folder.c_str(), cab, island, GetTickCount64() - t0);
     return true;
-}
-
-static void UpdateViewOffset(const std::wstring& folder, const std::wstring& selected,
-                             int offX, int offY, int cabW, int cabH, bool valid)
-{
-    std::lock_guard<std::mutex> lock(g_viewMutex);
-    for (auto& v : g_views)
-    {
-        if (_wcsicmp(v.folder.c_str(), folder.c_str()) == 0)
-        {
-            v.selected = selected;
-            v.offsetX = offX;
-            v.offsetY = offY;
-            v.cabW = cabW;
-            v.cabH = cabH;
-            v.offsetValid = valid;
-            return;
-        }
-    }
 }
 
 // 在缓存的隐藏视图里选中一组文件（同一文件夹）
@@ -488,7 +509,14 @@ static void GetTrackedPopups(std::vector<HWND>* out)
 static bool PopupListEmpty()
 {
     std::lock_guard<std::mutex> lock(g_popupMutex);
-    return g_popupList.empty();
+    for (HWND h : g_popupList)
+    {
+        if (!IsWindow(h) || !IsWindowVisible(h)) continue;
+        RECT r = {};
+        if (!GetWindowRect(h, &r)) continue;
+        if ((r.right - r.left) > 8 && (r.bottom - r.top) > 8) return false;
+    }
+    return true;
 }
 
 static bool IsRealPopup(HWND h)
@@ -497,53 +525,6 @@ static bool IsRealPopup(HWND h)
     RECT r = {};
     if (!GetWindowRect(h, &r)) return false;
     return (r.right - r.left) > 8 && (r.bottom - r.top) > 8;
-}
-
-// 记录鼠标当前悬停的菜单项（用于回传命令）
-static void CaptureHoveredItem(IUIAutomation* uia, std::wstring* lastId, std::wstring* lastName)
-{
-    if (!uia) return;
-    POINT cur = {};
-    GetCursorPos(&cur);
-
-    VARIANT var;
-    VariantInit(&var);
-    var.vt = VT_I4;
-    var.lVal = UIA_MenuItemControlTypeId;
-    ComPtr<IUIAutomationCondition> cond;
-    if (FAILED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, var, &cond)) || !cond)
-        return;
-
-    std::vector<HWND> popups;
-    GetTrackedPopups(&popups);
-    for (HWND p : popups)
-    {
-        if (!IsRealPopup(p)) continue;
-        ComPtr<IUIAutomationElement> root;
-        if (FAILED(uia->ElementFromHandle(p, &root)) || !root) continue;
-        ComPtr<IUIAutomationElementArray> items;
-        if (FAILED(root->FindAll(TreeScope_Descendants, cond.Get(), &items)) || !items) continue;
-
-        int n = 0;
-        items->get_Length(&n);
-        for (int i = 0; i < n; ++i)
-        {
-            ComPtr<IUIAutomationElement> item;
-            if (FAILED(items->GetElement(i, &item)) || !item) continue;
-            RECT rc = {};
-            if (FAILED(item->get_CurrentBoundingRectangle(&rc))) continue;
-            if (!PtInRect(&rc, cur)) continue;
-
-            BSTR id = nullptr, name = nullptr;
-            item->get_CurrentAutomationId(&id);
-            item->get_CurrentName(&name);
-            if (id && *id) *lastId = id;
-            if (name && *name) *lastName = name;
-            if (id) SysFreeString(id);
-            if (name) SysFreeString(name);
-            return;
-        }
-    }
 }
 
 // ---------------- 显示菜单 ----------------
@@ -591,57 +572,39 @@ static void ShowFileMenu(const std::vector<std::wstring>& paths, POINT pt, HWND 
     int cw = cabRect.right - cabRect.left;
     int ch = cabRect.bottom - cabRect.top;
 
-    int nx = 0, ny = 0;
-    bool fast = v.offsetValid &&
-                _wcsicmp(v.selected.c_str(), fileName.c_str()) == 0 &&
-                v.cabW == cw && v.cabH == ch;
-    if (fast)
-    {
-        nx = pt.x - v.offsetX;
-        ny = pt.y - v.offsetY;
-    }
-    else
-    {
-        RECT itemRect = {};
-        bool got = false;
-        bool nameFound = false;
-        for (int i = 0; i < 8 && !got; ++i)
-        {
-            // 不改选中态，只取被点击项的矩形
-            got = FindItemByName(uia, v.island, fileName.c_str(), false, &itemRect);
-            if (got) nameFound = true;
-            if (!got)
-            {
-                std::wstring stem = fileName;
-                size_t dot = stem.find_last_of(L'.');
-                if (dot != std::wstring::npos) stem.resize(dot);
-                got = FindItemByName(uia, v.island, stem.c_str(), false, &itemRect);
-                if (got) nameFound = true;
-            }
-            if (!got) got = FindSelectedItemRect(uia, v.island, &itemRect);
-            if (!got) Sleep(20);
-        }
-        if (!got)
-        {
-            itemRect = cabRect;
-            Log(L"[pos] 取不到选中项，用窗口左上角");
-        }
-        nx = cabRect.left + (pt.x - itemRect.left);
-        ny = cabRect.top + (pt.y - itemRect.top);
-        if (got && nameFound)
-        {
-            UpdateViewOffset(v.folder, fileName,
-                             itemRect.left - cabRect.left,
-                             itemRect.top - cabRect.top,
-                             cw, ch, true);
-        }
-    }
-
-    SetWindowPos(v.cab, nullptr, nx, ny, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE);
+    // 先让视图拿到焦点，这样 SelectItemsInView 的 FOCUSED 项才是可查询的键盘焦点项
     SetForegroundWindow(v.cab);
 
+    RECT itemRect = {};
+    bool got = false;
+    for (int i = 0; i < 10 && !got; ++i)
+    {
+        got = FindFocusedItemRect(uia, v.island, &itemRect);
+        if (!got) got = FindItemByName(uia, v.island, fileName.c_str(), false, &itemRect);
+        if (!got)
+        {
+            std::wstring stem = fileName;
+            size_t dot = stem.find_last_of(L'.');
+            if (dot != std::wstring::npos) stem.resize(dot);
+            got = FindItemByName(uia, v.island, stem.c_str(), false, &itemRect);
+        }
+        if (!got) got = FindSelectedItemRect(uia, v.island, &itemRect);
+        if (!got) Sleep(20);
+    }
+    if (!got)
+    {
+        itemRect = cabRect;
+        Log(L"[pos] 取不到选中项，用窗口左上角");
+    }
+
+    int nx = cabRect.left + (pt.x - itemRect.left);
+    int ny = cabRect.top + (pt.y - itemRect.top);
+    SetWindowPos(v.cab, nullptr, nx, ny, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE);
+
     ResetPopupTracking();
-    SendMessageW(v.island, WM_CONTEXTMENU, (WPARAM)v.island, (LPARAM)-1);
+    DWORD_PTR smResult = 0;
+    SendMessageTimeoutW(v.island, WM_CONTEXTMENU, (WPARAM)v.island, (LPARAM)-1,
+                        SMTO_ABORTIFHUNG, 3000, &smResult);
 
     // 等菜单弹层出现
     bool shown = false;
@@ -654,13 +617,10 @@ static void ShowFileMenu(const std::vector<std::wstring>& paths, POINT pt, HWND 
         return;
     }
 
-    // 菜单打开期间记录鼠标悬停项，关闭由 WinEvent 通知
-    std::wstring lastId, lastName;
+    // 菜单打开期间不做 UIA 轮询；关闭由 WinEvent 通知
     ULONGLONG start = GetTickCount64();
     while (GetTickCount64() - start < 120000)
     {
-        CaptureHoveredItem(uia, &lastId, &lastName);
-
         if (!PopupListEmpty())
         {
             WaitForSingleObject(g_popupGone, 100);
@@ -670,10 +630,8 @@ static void ShowFileMenu(const std::vector<std::wstring>& paths, POINT pt, HWND 
         if (WaitForSingleObject(g_popupSeen, 300) != WAIT_OBJECT_0) break;
     }
 
-    if (!lastId.empty()) wcsncpy_s(resp->automationId, lastId.c_str(), _TRUNCATE);
-    if (!lastName.empty()) wcsncpy_s(resp->name, lastName.c_str(), _TRUNCATE);
     resp->status = 0;
-    Log(L"[menu] closed id=%s name=%s", resp->automationId, resp->name);
+    Log(L"[menu] closed");
 }
 
 // ---------------- 管道 ----------------
