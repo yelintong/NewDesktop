@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
@@ -162,7 +163,7 @@ public static class NativeMenuClient
 
         if (_injectedPid != pid)
         {
-            if (!Inject(pid)) return false;
+            if (!RunInjector(pid)) return false;
             _injectedPid = pid;
         }
 
@@ -172,6 +173,34 @@ public static class NativeMenuClient
             System.Threading.Thread.Sleep(100);
         }
         return false;
+    }
+
+    // 用原生小工具注入，避免 .NET 进程直接 WriteProcessMemory 被拒
+    private static bool RunInjector(uint pid)
+    {
+        string exe = Path.Combine(AppContext.BaseDirectory, "Native", "NativeMenuInjector.exe");
+        if (!File.Exists(exe))
+            return Inject(pid);
+
+        try
+        {
+            var psi = new ProcessStartInfo(exe, $"{pid} \"{DllPath}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using var p = Process.Start(psi);
+            if (p == null) return Inject(pid);
+            p.WaitForExit(10000);
+            return p.HasExited;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool CanConnect()

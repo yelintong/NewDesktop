@@ -16,5 +16,6 @@
     </ItemGroup>
     <ItemGroup>
       <None Include="Native\NativeMenuHost.dll" CopyToOutputDirectory="PreserveNewest" />
+      <None Include="Native\NativeMenuInjector.exe" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>
