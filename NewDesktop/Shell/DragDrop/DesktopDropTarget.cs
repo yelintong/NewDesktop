@@ -479,7 +479,7 @@ internal sealed class DesktopDropTarget : Ole32.IDropTarget
             if (!File.Exists(path) && !Directory.Exists(path)) continue;
             if (string.Equals(Path.GetDirectoryName(path), info.FolderPath, StringComparison.OrdinalIgnoreCase)) continue;
 
-            var destination = ShellFileOperations.Transfer(path, info.FolderPath, effect);
+            var destination = DragDropFileOperations.Transfer(path, info.FolderPath, effect);
             if (destination != null && effect == Ole32.DROPEFFECT_MOVE)
             {
                 moved.Add(path);
@@ -515,7 +515,7 @@ internal sealed class DesktopDropTarget : Ole32.IDropTarget
                 continue;
             }
 
-            var destination = ShellFileOperations.Transfer(path, root, effect);
+            var destination = DragDropFileOperations.Transfer(path, root, effect);
             if (!string.IsNullOrEmpty(destination)) added.Add(destination);
         }
 
@@ -610,7 +610,7 @@ internal sealed class DesktopDropTarget : Ole32.IDropTarget
 }
 
 /// <summary>文件 / 目录 / 快捷方式的落点操作，重名自动加序号。</summary>
-internal static class ShellFileOperations
+internal static class DragDropFileOperations
 {
     public static string? Transfer(string source, string targetDirectory, uint effect)
     {
@@ -777,3 +777,4 @@ internal static class ShellShortcut
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
     }
 }
+
