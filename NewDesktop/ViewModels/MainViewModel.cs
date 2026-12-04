@@ -1111,9 +1111,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void MoveIconToBox(BoxModel box, IconModel icon)
     {
-        if (!Icons.Remove(icon)) return;
+        if (box == null || icon == null) return;
+        if (box.IconModels.Contains(icon)) return;
 
-        if (!string.IsNullOrEmpty(icon.Path)) _iconIndex.Remove(icon.Path);
+        if (Icons.Remove(icon))
+        {
+            // 从桌面移入盒子：图标对象换到盒子的集合里。
+        }
+        else
+        {
+            // 从一个盒子移到另一个盒子：先从原盒子摘掉，否则会同时存在于两个盒子。
+            var owner = Entities.FirstOrDefault(b => !ReferenceEquals(b, box) && b.IconModels.Contains(icon));
+            if (owner == null) return;
+            owner.IconModels.Remove(icon);
+        }
+
+        // 关键：盒子里图标仍然要留在路径索引里。
+        // 否则下一次全量对账时 FindByPath 找不到它，会把它当成“桌面上新出现的文件”
+        // 再 AddIcon 一份，表现就是桌面上多出一个和盒子里完全相同的图标。
+        if (!string.IsNullOrEmpty(icon.Path)) _iconIndex[icon.Path] = icon;
+
         box.IconModels.Add(icon);
         ScheduleSave();
     }
