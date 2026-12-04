@@ -25,7 +25,7 @@ abstract class SaveLoadService
     /// 2. 序列化为JSON
     /// 3. 写入文件系统
     /// </remarks>
-    public static void SaveLayout(string path, ObservableCollection<BoxModel> boxModels, ObservableCollection<IconModel> iconModels)
+    public static void SaveLayout(string path, ObservableCollection<BoxModel> boxModels, ObservableCollection<IconModel> iconModels, DesktopLayoutSettings? settings = null, bool showErrors = true)
     {
         try
         {
@@ -47,6 +47,8 @@ abstract class SaveLoadService
             // 构建待序列化的匿名对象
             var data = new
             {
+                // 桌面网格布局设置
+                Desktop = settings,
                 // 序列化所有盒子的数据模型
                 Boxes = ee.Select(b => b.Model),
                 // 序列化主图标集合的数据模型
@@ -58,13 +60,42 @@ abstract class SaveLoadService
              * 2. 忽略循环引用（防止模型间相互引用导致序列化失败） */
             string json = JsonConvert.SerializeObject(data, Formatting.Indented, new JsonSerializerSettings { ReferenceLoopHandling = ReferenceLoopHandling.Ignore });
 
-            // 写入文件系统（会覆盖已存在文件）
-            File.WriteAllText(path, json);
+            WriteAtomic(path, json);
         }
         catch (Exception ex)
         {
-            // 统一错误处理：显示友好错误信息
-            MessageBox.Show($"保存失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            Log.Error($"保存布局失败：{path}", ex);
+            if (showErrors)
+                MessageBox.Show($"保存失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>先写临时文件再替换，避免写一半崩溃把布局弄丢。</summary>
+    private static void WriteAtomic(string path, string content)
+    {
+        var fullPath = Path.GetFullPath(path);
+        var directory = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+        var temporary = fullPath + ".tmp";
+        File.WriteAllText(temporary, content);
+
+        if (File.Exists(fullPath))
+        {
+            try
+            {
+                File.Replace(temporary, fullPath, fullPath + ".bak", true);
+            }
+            catch (IOException)
+            {
+                // 目标卷不支持 Replace 时退化为覆盖。
+                File.Copy(temporary, fullPath, true);
+                File.Delete(temporary);
+            }
+        }
+        else
+        {
+            File.Move(temporary, fullPath);
         }
     }
 
@@ -82,7 +113,7 @@ abstract class SaveLoadService
     /// 2. 重建视图模型
     /// 3. 执行数据清理
     /// </remarks>
-    public static void LoadLayout(string path, ObservableCollection<BoxModel> boxModels, ObservableCollection<IconModel> iconModels, MainViewModel parent)
+    public static void LoadLayout(string path, ObservableCollection<BoxModel> boxModels, ObservableCollection<IconModel> iconModels, MainViewModel parent, DesktopLayoutSettings? settings = null, bool showErrors = true)
     {
         try
         {
@@ -98,6 +129,13 @@ abstract class SaveLoadService
             boxModels.Clear();
             iconModels.Clear();
 
+            // 加载桌面网格设置（旧版布局文件没有这一段，保持默认值）
+            if (settings != null && data?.Desktop != null)
+            {
+                var loaded = JsonConvert.DeserializeObject<DesktopLayoutSettings>(data.Desktop.ToString());
+                settings.CopyFrom(loaded);
+            }
+
             // 加载盒子数据
             if (data?.Boxes != null) // 防御性检查
             {
@@ -111,23 +149,15 @@ abstract class SaveLoadService
                 }
             }
 
-            // 加载图标数据
+            // 加载图标数据（缩略图由 ThumbnailService 后台补，加载阶段不碰 Shell）
             if (data?.Icons != null) // 防御性检查
             {
                 foreach (var iconJson in data.Icons)
                 {
                     // 反序列化为Icon数据模型
                     var icon = JsonConvert.DeserializeObject<Icon>(iconJson.ToString());
-
-                    // 创建视图模型并加载缩略图
-                    var iconModel = new IconModel(icon)
-                    
-                    {
-                        // JumboIcon = IconExtractor.GetIcon(icon.Path)
-                         JumboIcon = IconGet.GetThumbnail(icon.Path)
-                    };
-
-                    iconModels.Add(iconModel);
+                    if (icon == null) continue;
+                    iconModels.Add(new IconModel(icon));
                 }
             }
 
@@ -136,8 +166,9 @@ abstract class SaveLoadService
         }
         catch (Exception ex)
         {
-            // 统一错误处理：显示友好错误信息
-            MessageBox.Show($"加载失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            Log.Error($"加载布局失败：{path}", ex);
+            if (showErrors)
+                MessageBox.Show($"加载失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -161,30 +192,26 @@ abstract class SaveLoadService
             .Concat(boxModels.SelectMany(b => b.IconModels))
             .ToList();
 
-        /* 统计有效路径的出现次数（忽略大小写）
-         * 数据结构：Dictionary<路径, 出现次数> */
-        var pathCounts = allIcons
-            // 过滤无效路径
-            .Where(i => !string.IsNullOrEmpty(i.Path))
-            // 按路径分组（不区分大小写）
-            .GroupBy(i => i.Path, StringComparer.OrdinalIgnoreCase)
-            // 转换为字典（保留大小写不敏感的查找特性）
-            .ToDictionary(
-                g => g.Key, // 键：原始路径
-                g => g.Count(), // 值：出现次数
-                StringComparer.OrdinalIgnoreCase);
+        // 识别需要移除的图标：空路径，以及重复项里“除第一份以外”的副本。
+        // 不在这里检查文件是否存在：桌面目录可能暂时离线（网络盘/虚拟盘），
+        // 那样会把布局清空；是否存在交给启动后的快照对账判断。
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var iconsToRemove = new List<IconModel>();
 
-        // 识别需要移除的图标
-        var iconsToRemove = allIcons
-            .Where(i =>
-                // 条件1：路径无效（null或空字符串）
-                string.IsNullOrEmpty(i.Path) ||
-                // 条件2：文件系统不存在该路径
-                (!File.Exists(i.Path) && !Directory.Exists(i.Path)) ||
-                // 条件3：路径重复（出现次数>1）
-                (pathCounts.TryGetValue(i.Path, out var count) && count > 1)
-            )
-            .ToList();
+        foreach (var icon in allIcons)
+        {
+            if (string.IsNullOrEmpty(icon.Path))
+            {
+                iconsToRemove.Add(icon);
+                continue;
+            }
+
+            // 保留第一次出现的那一份（主集合优先），其余重复项移除。
+            if (!seenPaths.Add(icon.Path))
+            {
+                iconsToRemove.Add(icon);
+            }
+        }
 
         // 执行移除操作
         foreach (var icon in iconsToRemove)

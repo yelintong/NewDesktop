@@ -1,5 +1,8 @@
 ﻿using NewDesktop.ViewModels;
+using NewDesktop.Shell.DragDrop;
+using NewDesktop.Views;
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -19,6 +22,7 @@ public static class IconDragDropBehavior
 
     private static bool _isBlankSpace;
     private static bool _isDragging;
+    private static IconModel? _pressedIcon;
     
     #region IsEnabled 附加属性
 
@@ -40,26 +44,7 @@ public static class IconDragDropBehavior
 
     #endregion
 
-    #region DropHandler 附加属性
-
-    /// <summary>
-    /// 绑定拖放操作处理命令的附加属性
-    /// 当拖放操作完成时，会执行此命令
-    /// </summary>
-    public static readonly DependencyProperty DropHandlerProperty =
-        DependencyProperty.RegisterAttached(
-            "DropHandler",
-            typeof(ICommand),
-            typeof(IconDragDropBehavior) // 无默认值，无属性变化回调
-        );
-    
-    public static ICommand GetDropHandler(DependencyObject obj) => (ICommand)obj.GetValue(DropHandlerProperty);
-
-    public static void SetDropHandler(DependencyObject obj, ICommand value) => obj.SetValue(DropHandlerProperty, value);
-
-    #endregion
-
-    #region DropHandler 附加属性
+    #region NewBox 附加属性
 
     /// <summary>
     /// 绑定拖放操作处理命令的附加属性
@@ -141,10 +126,10 @@ public static class IconDragDropBehavior
             listView.PreviewMouseLeftButtonDown += OnPreviewMouseLeftButtonDown;
             listView.PreviewMouseLeftButtonUp += OnPreviewMouseLeftButtonUp;
             listView.PreviewMouseMove += OnPreviewMouseMove;
-            listView.DragEnter += ListViewOnDragEnter;
             listView.MouseLeave += ListViewOnMouseLeave;
-            listView.Drop += OnDrop;
-            listView.AllowDrop = true;
+
+            // 拖放目标由 NativeDragDrop 在主窗口统一注册；WPF 不再注册自己的目标。
+            listView.AllowDrop = false;
         }
 
         else
@@ -155,9 +140,8 @@ public static class IconDragDropBehavior
             listView.PreviewMouseLeftButtonDown -= OnPreviewMouseLeftButtonDown;
             listView.PreviewMouseLeftButtonUp -= OnPreviewMouseLeftButtonUp;
             listView.PreviewMouseMove -= OnPreviewMouseMove;
-            listView.DragEnter -= ListViewOnDragEnter;
-            listView.Drop -= OnDrop;
-            listView.AllowDrop = true;
+            listView.MouseLeave -= ListViewOnMouseLeave;
+            listView.AllowDrop = false;
         }
     }
 
@@ -245,19 +229,32 @@ public static class IconDragDropBehavior
 
             if (hitObject is ListViewItem listViewItem)// 点击的是列表项
             {
-                if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0) // 多选添加
-                {
-                }
-                else // 单多选添加
-                {
-                    if (listView.SelectedItems.Count < 2) listView.SelectedItems.Clear();
+                _pressedIcon = listViewItem.DataContext as IconModel;
+                _isDragging = true;
+                _isBlankSpace = false;
 
+                // ListView 的选择偶发没有落到按下项（合成鼠标/焦点切换时），这里兜底，
+                // 保证“按下哪一项就拖哪一项”，不会出现按下了却拖不动。
+                if (!listViewItem.IsSelected &&
+                    (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0)
+                {
+                    listView.SelectedItems.Clear();
                     listViewItem.IsSelected = true;
                 }
-                _isDragging = true;// 正在拖动
+
+                // 点在“已选中的多选组”上时保留整组选择，直接拖动整组；
+                // 其余情况交给 ListView 自己的选择逻辑（Ctrl/Shift/单选都正确）。
+                var keepGroup = listViewItem.IsSelected
+                                && listView.SelectedItems.Count > 1
+                                && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0;
+
+                if (keepGroup) e.Handled = true;
             }
             else// 点击的不是列表项
             {
+                _pressedIcon = null;
+                _isDragging = false;
+
                 if (AdornerLayer.GetAdornerLayer(listView) is not { } adornerLayer) return;
 
                 var dragStart = e.GetPosition(adornerLayer);
@@ -274,10 +271,8 @@ public static class IconDragDropBehavior
                 if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0) listView.SelectedItems.Clear();
                 
                 _isBlankSpace = true;// 是空白区域
+                e.Handled = true;
             }
-
-            e.Handled = true;
-            
         }
     }
 
@@ -285,6 +280,7 @@ public static class IconDragDropBehavior
     {
         // _isBlankSpace = false;
         _isDragging = false;
+        _pressedIcon = null;
         
         if (sender is not ListView listView) return;
 
@@ -316,35 +312,8 @@ public static class IconDragDropBehavior
                 selectionRect.Visibility = Visibility.Collapsed;
                 listView.ClearValue(DragStartProperty);
                 listView.ReleaseMouseCapture();
-                // e.Handled = true;
-                
             }
             return;
-            // var newBoxCoordinates = new Point(1, 1); // 创建坐标点
-        }
-        
-        // 进行视觉树命中测试，获取当前鼠标位置的元素信息
-        var hitResult = VisualTreeHelper.HitTest(listView, e.GetPosition(listView));
-        if (hitResult == null) return;
-
-        // 在视觉树中向上查找最近的ListViewItem容器
-        var hitObject = hitResult.VisualHit;
-        while (hitObject != null && hitObject is not ListViewItem) hitObject = VisualTreeHelper.GetParent(hitObject);
-
-        if (hitObject is ListViewItem listViewItem)
-        {
-            // 检测当前是否按下多选组合键（Ctrl或Shift）
-            bool isMultiSelectKey = (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0;
-            
-            if (isMultiSelectKey) listViewItem.IsSelected = !listViewItem.IsSelected;
-            else
-            {
-                if (listView.SelectedItems.Count > 2)
-                {
-                    listView.SelectedItems.Clear();
-                    listViewItem.IsSelected = true;
-                }
-            }
         }
     }
 
@@ -405,112 +374,78 @@ public static class IconDragDropBehavior
             // if (e.LeftButton == MouseButtonState.Pressed )
             else if (_isDragging)
             {
+                // 原生拖动阈值：超过系统拖拽矩形才真正开始，避免手抖误拖。
+                var current = e.GetPosition(null);
+                if (Math.Abs(current.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(current.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance)
+                {
+                    return;
+                }
 
-                var selectedItems = listView.SelectedItems // 获取所有选中的 IconModel
+                var selectedItems = listView.SelectedItems
                     .OfType<IconModel>()
                     .Where(item => !string.IsNullOrEmpty(item.Path))
                     .ToArray();
 
-                // _isDragging = true;
-                // e.Handled = true;
-
-                if (selectedItems.Length == 0) return;
-
-                // 收集所有文件路径
-                var filePaths = selectedItems.Select(item => item.Path).ToArray();
-
-                // 创建拖放数据对象
-                var dragData = new DataObject(DataFormats.FileDrop, filePaths);
-                //dragData.SetData("Preferred DropEffect", DragDropEffects.Copy);
-                
-                // 启动拖放操作
-                var result = DragDrop.DoDragDrop(listView, dragData, DragDropEffects.Move | DragDropEffects.Copy | DragDropEffects.Link);
-
-                if (result == DragDropEffects.Copy)
+                // 选择没同步上时至少拖按下项，避免“按下了却拖不动”。
+                if (selectedItems.Length == 0 && _pressedIcon is { } pressed)
                 {
-                    Debug.WriteLine("Copy");
+                    selectedItems = new[] { pressed };
                 }
 
-                if (result == DragDropEffects.Move)
+                var primary = _pressedIcon;
+                if (primary == null || selectedItems.Length == 0 || !selectedItems.Contains(primary))
                 {
-                    Debug.WriteLine("Move");
-                    // 如果执行移动，需从数据源中删除原数据
-                    if (listView.ItemsSource is IList<IconModel> sourceCollection) foreach (var item in selectedItems) sourceCollection.Remove(item);
-
-                    Debug.WriteLine($"{listView.Items}");
-                    Debug.WriteLine($"{listView.ItemsSource}");
+                    primary ??= selectedItems.FirstOrDefault();
                 }
 
-                if (result == DragDropEffects.Link)
+                if (primary == null || selectedItems.Length == 0) return;
+
+                _isDragging = false;
+
+                // 抓取点相对图标左上角：拖影/落点都用同一个偏移，松手时图标不会跳。
+                var grabOffset = new Point(primary.CellWidth / 2, primary.CellHeight / 2);
+                if (listView.ItemContainerGenerator.ContainerFromItem(primary) is ListViewItem container &&
+                    FindVisualChild<IconView>(container) is { } iconView)
                 {
-                    Debug.WriteLine("Link");
+                    grabOffset = e.GetPosition(iconView);
                 }
 
-                if (result == DragDropEffects.None)
+                var screenPoint = listView.PointToScreen(e.GetPosition(listView));
+                Services.Log.Info($"开始拖动：{selectedItems.Length} 项，抓取点={grabOffset.X:F0},{grabOffset.Y:F0}");
+                var result = NativeDragDrop.DoDragDrop(listView, selectedItems, primary, grabOffset, screenPoint);
+                Services.Log.Info($"拖动结束：effect={result.Effect} handled={result.HandledInternally}");
+
+                // 拖到外部（资源管理器等）且效果是移动：文件已经不在了，源图标要同步移除。
+                if (result.Effect == DragDropEffects.Move && !result.HandledInternally)
                 {
-                    Debug.WriteLine("None");
+                    var gone = selectedItems
+                        .Where(item => !File.Exists(item.Path) && !Directory.Exists(item.Path))
+                        .Select(item => item.Path)
+                        .ToArray();
+
+                    if (gone.Length > 0)
+                    {
+                        var owner = listView.DataContext;
+                        var vm = owner as MainViewModel ?? (owner as BoxModel)?.Parent;
+                        vm?.RemoveIconsByPaths(gone);
+                    }
                 }
 
-                if (result == DragDropEffects.Scroll)
-                {
-                    Debug.WriteLine("Scroll");
-                }
-            }
-        }
-    }
-
-    private static void ListViewOnDragEnter(object sender, DragEventArgs e)
-    {
-    }
-
-    /// <summary>
-    /// 拖放完成事件处理（待实现）
-    /// 计划在此处处理拖放数据的提取和命令执行
-    /// </summary>
-    private static void OnDrop(object sender, DragEventArgs e)
-    {
-        if (sender is not ListView targetListView) return;
-
-        // 确保拖放的数据包含文件
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-
-        // 获取文件路径数组
-        string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-        Debug.WriteLine($"{e.Effects}");
-        // if (e.Effects == DragDropEffects.Move)
-        // {
-        // 获取绑定的命令并执行，传递文件路径作为参数
-        ICommand dropCommand = GetDropHandler(targetListView);
-
-
-        // 构建包含坐标的命令参数
-        var commandData = new DropCommandData
-        {
-            sender = sender,
-            e = e
-        };
-
-
-        if (dropCommand.CanExecute(commandData))
-        {
-            dropCommand.Execute(commandData);
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
-            {
-                // 检查是否按下Ctrl键进行复制操作
-                bool isCtrlPressed = (e.KeyStates & DragDropKeyStates.ControlKey) != 0;
-                e.Effects = isCtrlPressed ? DragDropEffects.Copy : DragDropEffects.Move;
+                e.Handled = true;
             }
         }
     }
 
     #endregion
 
+    // todo
     public record DropCommandData
     {
         public object sender { get; set; }
         public DragEventArgs e { get; set; }
     }
-// todo
+
     public record NewBoxData
     {
         public Point Size { get; set; }

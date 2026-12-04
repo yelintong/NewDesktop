@@ -8,7 +8,8 @@ using BoxModel = NewDesktop.ViewModels.BoxModel;
 namespace NewDesktop.Behaviors;
 
 /// <summary>
-/// 实现拖放功能的交互行为，支持在Canvas内拖拽元素和边缘吸附
+/// 实现拖放功能的交互行为：在 Canvas 内拖动盒子，并在真正靠近时吸附
+/// （只吸附已经靠到一起的盒子，不做全屏范围的强制对齐）
 /// </summary>
 public class DragBehavior : Behavior<FrameworkElement>
 {
@@ -87,26 +88,67 @@ public class DragBehavior : Behavior<FrameworkElement>
     
     #region 工具
     /// <summary>
-    /// 边缘吸附逻辑（画布边界+其他元素）
+    /// 边缘吸附：画布边界 + 真正“靠到一起”的其他盒子。
+    /// 只有两个盒子在另一条轴上已经重叠或几乎贴住（间隙不超过吸附阈值）才参与吸附，
+    /// 避免隔着半个屏幕的盒子也把拖动中的盒子拽过去。
     /// </summary>
     private void SnapToEdges(BoxModel currentItem, Canvas canvas)
     {
-        double elementWidth = AssociatedObject.ActualWidth;
-        double elementHeight = AssociatedObject.ActualHeight;
+        // 标题栏只是盒子的一部分，尺寸要取 BoxView 本体，垂直吸附才不会算错
+        FrameworkElement dragElement = GetDragElement();
+        double elementWidth = dragElement.ActualWidth > 0 ? dragElement.ActualWidth : currentItem.Width;
+        double elementHeight = dragElement.ActualHeight > 0 ? dragElement.ActualHeight : currentItem.Height;
 
-        // 1. 画布边界吸附
-        SnapToCanvas(currentItem, canvas, elementWidth, elementHeight);
-        
-        // 2. 其他元素吸附
+        var currentBounds = new Rect(currentItem.X, currentItem.Y, elementWidth, elementHeight);
+
+        double offsetX = 0, offsetY = 0;
+        double nearestX = double.MaxValue, nearestY = double.MaxValue;
+
         foreach (var child in canvas.Children)
         {
-            if (ShouldSnapToElement(child, out var otherItem, out var otherWidth, out var otherHeight))
+            if (!TryGetOtherBox(child, currentItem, out var otherItem, out double otherWidth, out double otherHeight))
+                continue;
+
+            var otherBounds = new Rect(otherItem.X, otherItem.Y, otherWidth, otherHeight);
+
+            // 上下已经靠在一起，才允许左右吸附
+            if (IsAdjacentOnAxis(currentBounds.Top, currentBounds.Bottom, otherBounds.Top, otherBounds.Bottom))
             {
-                CheckHorizontalSnap(currentItem, otherItem, elementWidth, otherWidth);
-                CheckVerticalSnap(currentItem, otherItem, elementHeight, otherHeight);
+                ConsiderSnap(otherBounds.Left - currentBounds.Right, ref nearestX, ref offsetX);    // 右边贴左边
+                ConsiderSnap(otherBounds.Right - currentBounds.Left, ref nearestX, ref offsetX);   // 左边贴右边
+                ConsiderSnap(otherBounds.Left - currentBounds.Left, ref nearestX, ref offsetX);    // 左边对齐
+                ConsiderSnap(otherBounds.Right - currentBounds.Right, ref nearestX, ref offsetX);  // 右边对齐
+            }
+
+            // 左右已经靠在一起，才允许上下吸附
+            if (IsAdjacentOnAxis(currentBounds.Left, currentBounds.Right, otherBounds.Left, otherBounds.Right))
+            {
+                ConsiderSnap(otherBounds.Top - currentBounds.Bottom, ref nearestY, ref offsetY);     // 下边贴上边
+                ConsiderSnap(otherBounds.Bottom - currentBounds.Top, ref nearestY, ref offsetY);    // 上边贴下边
+                ConsiderSnap(otherBounds.Top - currentBounds.Top, ref nearestY, ref offsetY);       // 上边对齐
+                ConsiderSnap(otherBounds.Bottom - currentBounds.Bottom, ref nearestY, ref offsetY); // 下边对齐
             }
         }
+
+        currentItem.X += offsetX;
+        currentItem.Y += offsetY;
+
+        // 画布边界吸附放在最后，优先保证盒子不跑出桌面
+        SnapToCanvas(currentItem, canvas, elementWidth, elementHeight);
     }
+
+    /// <summary>记录更近的吸附偏移，距离最小者胜出</summary>
+    private static void ConsiderSnap(double delta, ref double nearest, ref double offset)
+    {
+        double distance = Math.Abs(delta);
+        if (distance > SnapThreshold || distance >= nearest) return;
+        nearest = distance;
+        offset = delta;
+    }
+
+    /// <summary>两个区间是否重叠，或间隙不超过吸附阈值</summary>
+    private static bool IsAdjacentOnAxis(double aStart, double aEnd, double bStart, double bEnd)
+        => aStart <= bEnd + SnapThreshold && bStart <= aEnd + SnapThreshold;
 
     /// <summary>
     /// 画布边界吸附判断
@@ -127,17 +169,16 @@ public class DragBehavior : Behavior<FrameworkElement>
     }
 
     /// <summary>
-    /// 判断是否为可吸附元素
+    /// 判断是否为可吸附的其他盒子
     /// </summary>
-    private bool ShouldSnapToElement(object child, out BoxModel otherItem, out double otherWidth, out double otherHeight)
+    private static bool TryGetOtherBox(object child, BoxModel currentItem, out BoxModel otherItem, out double otherWidth, out double otherHeight)
     {
-        otherItem = null;
+        otherItem = null!;
         otherWidth = otherHeight = 0;
 
-        if (child is not FrameworkElement element || 
-            element == AssociatedObject || 
-            element.DataContext is not BoxModel item) 
-            return false;
+        if (child is not FrameworkElement element || !element.IsVisible) return false;
+        if (element.DataContext is not BoxModel item || ReferenceEquals(item, currentItem)) return false;
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0) return false;
 
         otherItem = item;
         otherWidth = element.ActualWidth;
@@ -146,37 +187,18 @@ public class DragBehavior : Behavior<FrameworkElement>
     }
 
     /// <summary>
-    /// 水平方向吸附检测
+    /// 取被拖动的盒子本体（BoxView）。标题栏只是盒子的一部分，
+    /// 用它的高度做垂直吸附会算错位置。
     /// </summary>
-    private void CheckHorizontalSnap(BoxModel current, BoxModel other, double currentWidth, double otherWidth)
+    private FrameworkElement GetDragElement()
     {
-        double currentRight = current.X + currentWidth;
-        double otherRight = other.X + otherWidth;
-
-        // 当前元素的右边缘贴附到目标的左边缘
-        if (Math.Abs(currentRight - other.X) <= SnapThreshold)
-            current.X = other.X - currentWidth;
-        
-        // 当前元素的左边缘贴附到目标的右边缘
-        else if (Math.Abs(current.X - otherRight) <= SnapThreshold)
-            current.X = otherRight;
-    }
-
-    /// <summary>
-    /// 垂直方向吸附检测
-    /// </summary>
-    private void CheckVerticalSnap(BoxModel current, BoxModel other, double currentHeight, double otherHeight)
-    {
-        double currentBottom = current.Y + currentHeight;
-        double otherBottom = other.Y + otherHeight;
-
-        // 当前元素的下边缘贴附到目标的上边缘
-        if (Math.Abs(currentBottom - other.Y) <= SnapThreshold)
-            current.Y = other.Y - currentHeight;
-        
-        // 当前元素的上边缘贴附到目标的下边缘
-        else if (Math.Abs(current.Y - otherBottom) <= SnapThreshold)
-            current.Y = otherBottom;
+        DependencyObject? current = AssociatedObject;
+        while (current != null)
+        {
+            if (current is UserControl control) return control;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return AssociatedObject;
     }
 
     /// <summary>

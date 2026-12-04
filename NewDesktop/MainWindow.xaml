@@ -14,18 +14,16 @@
         Background="Transparent">
     <!-- Background="Transparent" Width="1200" Height="800" WindowStyle="None" AllowsTransparency="True" -->
 
-    <!-- 业务逻辑绑定 -->
-    <Window.DataContext>
-        <viewModels:MainViewModel/>
-    </Window.DataContext>
+    <!-- 背景色：透明窗口由 DesktopSurface 负责贴到桌面层 -->
+    <!-- DataContext 在 MainWindow.xaml.cs 里绑定到 App.ViewModel，窗口重建时可复用 -->
 
     <Grid>
         <!-- 显示 -->
         <ListView ItemsSource="{Binding Icons}" 
                   Style="{StaticResource CustomListViewStyle}" 
                   SelectionMode="Extended" 
+                  PreviewMouseLeftButtonUp="IconsView_PreviewMouseLeftButtonUp"
                   behaviors:IconDragDropBehavior.IsEnabled="true" 
-                  behaviors:IconDragDropBehavior.DropHandler="{Binding HandleDropCommand}"
                   behaviors:IconDragDropBehavior.NewBox="{Binding NewBoxCommand}">                  <!-- AllowDrop="True"  -->
             
             <i:Interaction.Behaviors>
@@ -56,7 +54,8 @@
 
             <ListView.Resources>
                 <DataTemplate DataType="{x:Type viewModels:IconModel}">
-                    <views1:IconView Width="64" Height="80"/><!-- Canvas.Left="{Binding X}" Canvas.Top="{Binding Y}" -->
+                    <!-- 单元尺寸由网格布局引擎算好，宽度单独设置时这里会跟着变 -->
+                    <views1:IconView Width="{Binding CellWidth}" Height="{Binding CellHeight}"/>
                 </DataTemplate>
             </ListView.Resources>
             <!-- -->
@@ -94,7 +93,7 @@
         </ItemsControl>
         
         <!-- 操作面板 -->
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="10">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="10">
             <!-- <Button Content="新建桌面盒子" Command="{Binding AddShelfCommand}" Margin="10,0"/> -->
             <!-- <Button Content="添加桌面图标" Command="{Binding AddProductCommand}"  Margin="10,0"/> -->
             <!-- <Button Content="保存布局" Command="{Binding ExportLayoutCommand}" CommandParameter="layout.json" Margin="10,0"/> -->

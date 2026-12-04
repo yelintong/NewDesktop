@@ -5,9 +5,9 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:i="http://schemas.microsoft.com/xaml/behaviors"
     xmlns:behaviors="clr-namespace:NewDesktop.Behaviors"
+    xmlns:controls="clr-namespace:NewDesktop.Controls"
     mc:Ignorable="av" 
-    av:DesignHeight="80" av:DesignWidth="64" 
-    AllowDrop="True"  MouseMove="UserControl_MouseMove">
+    av:DesignHeight="80" av:DesignWidth="64">
 
     <Grid>
 
@@ -16,27 +16,60 @@
         </i:Interaction.Behaviors>
 
         <Grid.RowDefinitions>
-            <RowDefinition Height="2*"/>
+            <!-- 上面是图标（固定宽高 1:1），下面是文字（高度 = 行数 × 行高，由单元高度决定） -->
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <Border Padding="5,5,5,5" >
-            <Image Source="{Binding JumboIcon}" Drop="IconView_OnDrop"/>
+        <!-- 选中/悬停高亮：画在最底层，不挡图标与点击 -->
+        <Border Grid.RowSpan="2" CornerRadius="3" IsHitTestVisible="False">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="BorderThickness" Value="1"/>
+                    <Setter Property="BorderBrush" Value="Transparent"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListViewItem}}" Value="True">
+                            <Setter Property="Background" Value="#1FFFFFFF"/>
+                            <Setter Property="BorderBrush" Value="#40FFFFFF"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListViewItem}}" Value="True">
+                            <Setter Property="Background" Value="#4D0078D7"/>
+                            <Setter Property="BorderBrush" Value="#CC4CC2FF"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
         </Border>
 
-        <!-- <TextBlock Text="{Binding Name}" Foreground="Black" Grid.Row="1" FontSize="10" TextWrapping="Wrap" TextAlignment="Center"> -->
-        <!--     <TextBlock.Effect> -->
-        <!--         <BlurEffect Radius="1" KernelType="Box"/> -->
-        <!--     </TextBlock.Effect> -->
-        <!-- </TextBlock> -->
-        <TextBlock  Text="{Binding Name}" Foreground="White" Grid.Row="1" FontSize="10" TextWrapping="Wrap" TextAlignment="Center">
-        <TextBlock.Effect>
-            <DropShadowEffect
-                ShadowDepth="1"
-                Direction="315"
-                Color="black"
-                BlurRadius="2" Opacity="0.9" />
-        </TextBlock.Effect>
-        </TextBlock>
+        <!-- 图标本体永远 1:1，边长 = 单元宽度 -->
+        <Image x:Name="IconImage"
+               Source="{Binding JumboIcon}"
+               Width="{Binding IconSide}"
+               Height="{Binding IconSide}"
+               Stretch="Uniform"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Top"
+               SizeChanged="IconImage_OnSizeChanged"/>
+
+        <!-- 图标标题：系统图标字体（Microsoft YaHei UI 9pt = 12 DIP），行数由设置决定，超出只在最后一行末尾省略 -->
+        <!-- 是否显示由设置里的「显示图标文字」控制 -->
+        <controls:IconLabel Grid.Row="1"
+                            Margin="3,0,3,0"
+                            VerticalAlignment="Top"
+                            Text="{Binding Name}"
+                            Lines="{Binding DataContext.Settings.LabelLines, RelativeSource={RelativeSource AncestorType=ListView}}">
+            <controls:IconLabel.Style>
+                <Style TargetType="controls:IconLabel">
+                    <Setter Property="Visibility" Value="Visible"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding DataContext.Settings.ShowIconLabels, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                     Value="False">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </controls:IconLabel.Style>
+        </controls:IconLabel>
     </Grid>
 </UserControl>
