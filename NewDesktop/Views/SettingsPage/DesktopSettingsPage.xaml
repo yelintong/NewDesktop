@@ -1,0 +1,181 @@
+<Page x:Class="NewDesktop.Views.SettingsPage.DesktopSettingsPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+      xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+      xmlns:models="clr-namespace:NewDesktop.Models"
+      mc:Ignorable="d"
+      d:DesignHeight="600" d:DesignWidth="1000"
+      Title="DesktopSettingsPage">
+
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Page.Resources>
+
+    <ScrollViewer VerticalAlignment="Top">
+        <StackPanel MaxWidth="1000" Margin="36,0,36,24">
+
+            <TextBlock Text="桌面图标布局" Style="{StaticResource BodyTextBlockStyle}" Margin="1,30,0,6"/>
+            <TextBlock Text="可用区域为主屏工作区，已自动排除任务栏。两个大模式：按图标宽度 / 按行列数；每个模式都可以选自动间距或固定间距。"
+                       Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       Margin="1,0,0,8"/>
+
+            <Expander Margin="0,0,0,4" Padding="16" IsExpanded="True">
+                <Expander.Header>
+                    <StackPanel>
+                        <TextBlock Text="网格" Style="{StaticResource BodyTextBlockStyle}"/>
+                        <TextBlock Text="图标宽度、间距、行列与对齐方式" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                </Expander.Header>
+
+                <Expander.Content>
+                    <Border Margin="-16" CornerRadius="4,4,4,4" Background="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}">
+                        <StackPanel>
+
+                            <!-- 排列方式 -->
+                            <Border BorderThickness="0,0,0,1" BorderBrush="#0F000000" Padding="58,0,16,0">
+                                <Grid Margin="0,8">
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,260,0">
+                                        <TextBlock Text="排列方式" Style="{StaticResource BodyTextBlockStyle}"/>
+                                        <TextBlock Text="按宽度：先定格子宽度，自动算能放几行几列；按行列：先定几列几行；自由拖动：不套网格，随便放"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ComboBox HorizontalAlignment="Right" VerticalAlignment="Center" Width="210" Height="32"
+                                              SelectedValue="{Binding Settings.Mode, Mode=TwoWay}"
+                                              SelectedValuePath="Tag">
+                                        <ComboBoxItem Content="按图标宽度" Tag="{x:Static models:DesktopIconLayoutMode.ByWidth}"/>
+                                        <ComboBoxItem Content="按行列数" Tag="{x:Static models:DesktopIconLayoutMode.ByRowsColumns}"/>
+                                        <ComboBoxItem Content="自由拖动" Tag="{x:Static models:DesktopIconLayoutMode.Free}"/>
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
+
+                            <!-- 图标宽度（自由摆放时只决定图标渲染尺寸，仍然有效） -->
+                            <Border BorderThickness="0,0,0,1" BorderBrush="#0F000000" Padding="58,0,16,0">
+                                <Grid Margin="0,8">
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,260,0">
+                                        <TextBlock Text="图标宽度" Style="{StaticResource BodyTextBlockStyle}"/>
+                                        <TextBlock Text="图标永远 1:1；所有图标统一用这个宽度"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <TextBox Width="90" Height="32" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                             Text="{Binding Settings.CellWidth, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- 文字行数：决定图标下面名称占的高度 -->
+                            <Border BorderThickness="0,0,0,1" BorderBrush="#0F000000" Padding="58,0,16,0">
+                                <Grid Margin="0,8">
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,260,0">
+                                        <TextBlock Text="文字行数" Style="{StaticResource BodyTextBlockStyle}"/>
+                                        <TextBlock Text="名称最多显示几行；单元高度 = 图标宽度 + 行数 × 16"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ComboBox x:Name="LabelLinesBox" Width="90" Height="32"
+                                              HorizontalAlignment="Right" VerticalAlignment="Center"
+                                              ItemStringFormat="{}{0} 行"
+                                              SelectedItem="{Binding Settings.LabelLines, Mode=TwoWay}"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- 图标文字：所有模式都有效 -->
+                            <Border BorderThickness="0,0,0,1" BorderBrush="#0F000000" Padding="58,0,16,0">
+                                <Grid Margin="0,8">
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,260,0">
+                                        <TextBlock Text="图标文字" Style="{StaticResource BodyTextBlockStyle}"/>
+                                        <TextBlock Text="关掉后只留图标，不再给名称留高度"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <CheckBox Content="显示" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                              IsChecked="{Binding Settings.ShowIconLabels, Mode=TwoWay}"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- 间距：自由摆放没有排布，隐藏 -->
+                            <Border BorderThickness="0,0,0,1" BorderBrush="#0F000000" Padding="58,0,16,0"
+                                    Visibility="{Binding Settings.ShowGapSettings, Converter={StaticResource BoolToVis}}">
+                                <Grid Margin="0,8">
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,260,0">
+                                        <TextBlock Text="间距" Style="{StaticResource BodyTextBlockStyle}"/>
+                                        <TextBlock Text="自动：摊满可用区域；固定：用下面的值，网格可能小于区域"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <CheckBox Content="自动" VerticalAlignment="Center"
+                                                  IsChecked="{Binding Settings.GapAuto, Mode=TwoWay}"/>
+                                        <TextBox Width="90" Height="32" Margin="12,0,0,0"
+                                                 IsEnabled="{Binding Settings.GapFixed}"
+                                                 Text="{Binding Settings.Gap, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 列数：只在按行列数模式显示 -->
+                            <Border BorderThickness="0,0,0,1" BorderBrush="#0F000000" Padding="58,0,16,0"
+                                    Visibility="{Binding Settings.ShowRowsColumnsSettings, Converter={StaticResource BoolToVis}}">
+                                <Grid Margin="0,8">
+                                    <TextBlock Text="列数" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center"/>
+                                    <TextBox Width="90" Height="32" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                             Text="{Binding Settings.Columns, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- 行数：只在按行列数模式显示 -->
+                            <Border BorderThickness="0,0,0,1" BorderBrush="#0F000000" Padding="58,0,16,0"
+                                    Visibility="{Binding Settings.ShowRowsColumnsSettings, Converter={StaticResource BoolToVis}}">
+                                <Grid Margin="0,8">
+                                    <TextBlock Text="行数" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center"/>
+                                    <TextBox Width="90" Height="32" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                             Text="{Binding Settings.Rows, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- 对齐方式：自动间距会铺满，没有对齐可言；自由摆放也没有 -->
+                            <Border Padding="58,0,16,0"
+                                    Visibility="{Binding Settings.ShowAlignmentSettings, Converter={StaticResource BoolToVis}}">
+                                <Grid Margin="0,8">
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,260,0">
+                                        <TextBlock Text="对齐方式" Style="{StaticResource BodyTextBlockStyle}"/>
+                                        <TextBlock Text="网格比可用区域小时，整体矩形靠哪一边"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ComboBox HorizontalAlignment="Right" VerticalAlignment="Center" Width="210" Height="32"
+                                              SelectedValue="{Binding Settings.Alignment, Mode=TwoWay}"
+                                              SelectedValuePath="Tag">
+                                        <ComboBoxItem Content="左上" Tag="{x:Static models:GridAlignment.TopLeft}"/>
+                                        <ComboBoxItem Content="右上" Tag="{x:Static models:GridAlignment.TopRight}"/>
+                                        <ComboBoxItem Content="左下" Tag="{x:Static models:GridAlignment.BottomLeft}"/>
+                                        <ComboBoxItem Content="右下" Tag="{x:Static models:GridAlignment.BottomRight}"/>
+                                        <ComboBoxItem Content="居中" Tag="{x:Static models:GridAlignment.Center}"/>
+                                    </ComboBox>
+                                </Grid>
+                            </Border>
+
+                        </StackPanel>
+                    </Border>
+                </Expander.Content>
+            </Expander>
+
+            <TextBlock Text="当前排布" Style="{StaticResource BodyTextBlockStyle}" Margin="1,30,0,6"/>
+            <Border CornerRadius="4,4,4,4" Background="{DynamicResource LayerOnMicaBaseAltFillColorDefaultBrush}" Padding="16">
+                <TextBlock Text="{Binding GridSummary}" TextWrapping="Wrap"
+                           Style="{StaticResource BodyTextBlockStyle}"/>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

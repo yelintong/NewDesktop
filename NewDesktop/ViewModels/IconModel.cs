@@ -20,8 +20,30 @@ public partial class IconModel : ObservableObject, IDragSource
     private Icon _model;
 
     [ObservableProperty]
-    private ImageSource  _jumboIcon;
-    
+    private ImageSource? _jumboIcon;
+
+    /// <summary>网格单元宽度（由布局引擎计算，界面按它渲染）</summary>
+    [ObservableProperty]
+    private double _cellWidth = 64;
+
+    /// <summary>网格单元高度（= 宽度 + 文字行数 × 行高，由布局引擎计算）</summary>
+    [ObservableProperty]
+    private double _cellHeight = 80;
+
+    /// <summary>图标本体边长（永远 1:1），由布局引擎按单元宽度写入</summary>
+    [ObservableProperty]
+    private double _iconSide = 64;
+
+    /// <summary>拖放悬停高亮（文件夹目标），与原生桌面一致。</summary>
+    [ObservableProperty]
+    private bool _isDropHighlighted;
+
+    /// <summary>图标图形本身的实际边长（DIP），由 IconView 在布局后回写。</summary>
+    public double IconVisualSize { get; set; }
+
+    /// <summary>图标图形相对单元格顶部的偏移（DIP），用于命中测试。</summary>
+    public double IconVisualTop { get; set; }
+
     #region 属性绑定
 
     public string Name
@@ -52,6 +74,13 @@ public partial class IconModel : ObservableObject, IDragSource
     {
         get => Model.Y;
         set => SetProperty(Model.Y, value, Model, (m, v) => m.Y = v);
+    }
+
+    /// <summary>被用户拖到自由位置：网格布局不再吸附它（除非系统开了自动排列图标）。</summary>
+    public bool IsFreelyPlaced
+    {
+        get => Model.FreelyPlaced;
+        set => SetProperty(Model.FreelyPlaced, value, Model, (m, v) => m.FreelyPlaced = v);
     }
 
     #endregion

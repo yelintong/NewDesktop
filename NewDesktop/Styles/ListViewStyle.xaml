@@ -138,6 +138,13 @@
                         <Trigger Property="IsSelected" Value="true">
                             <Setter TargetName="Bd" Property="Background" Value="#52DADADA"/>
                         </Trigger>
+
+                        <!-- 拖放悬停：文件夹目标呈蓝色高亮（原生桌面同款） -->
+                        <DataTrigger Binding="{Binding IsDropHighlighted}" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="#660078D7"/>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="#CC0078D7"/>
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="1"/>
+                        </DataTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

@@ -11,6 +11,7 @@ namespace NewDesktop;
 public partial class SettingsWindow : Window
 {
     private readonly HomeSettingsPage _homeSettingsPage = new();
+    private readonly DesktopSettingsPage _desktopSettingsPage = new();
     private readonly BoxSettingsPage _boxSettingsPage = new();
     private readonly SaveSettingsPage _saveSettingsPage = new();
     private readonly ss _ss = new();
@@ -21,6 +22,7 @@ public partial class SettingsWindow : Window
         //DataContext = mainViewModel;
 
         //var boxSettingsPage = new BoxSettingsPage();
+        _desktopSettingsPage.DataContext = mainViewModel;
         _boxSettingsPage.DataContext = mainViewModel;
         _saveSettingsPage.DataContext = mainViewModel;
         _homeSettingsPage.DataContext = mainViewModel;
@@ -47,6 +49,9 @@ public partial class SettingsWindow : Window
             {
                 case "Home":
                     ContentFrame.Navigate(_homeSettingsPage);
+                    break;
+                case "Desktop":
+                    ContentFrame.Navigate(_desktopSettingsPage);
                     break;
                 case "Box":
                     ContentFrame.Navigate(_boxSettingsPage);

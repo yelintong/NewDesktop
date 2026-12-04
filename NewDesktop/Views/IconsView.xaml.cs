@@ -1,6 +1,4 @@
-﻿using System.Diagnostics;
-using System.IO;
-using System.Windows;
+﻿using System.Windows;
 using NewDesktop.ViewModels;
 
 namespace NewDesktop.Views;
@@ -10,50 +8,25 @@ public partial class IconView
     public IconView()
     {
         InitializeComponent();
+        Loaded += (_, _) => UpdateHitArea();
+        DataContextChanged += (_, _) => UpdateHitArea();
     }
 
-    private void IconView_OnDrop(object sender, DragEventArgs e)
-    {
-        if (!(DataContext is IconModel iconData)) return;
+    private void IconImage_OnSizeChanged(object sender, SizeChangedEventArgs e) => UpdateHitArea();
 
-        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+    /// <summary>把图标图形的真实大小/位置回写给模型，供 OLE 命中测试使用。</summary>
+    private void UpdateHitArea()
+    {
+        if (!IsLoaded || DataContext is not IconModel model || IconImage.ActualWidth <= 0) return;
+
+        try
         {
-            var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-
-            if (Path.GetExtension(iconData.Path) == ".exe" || Path.GetExtension(iconData.Path) == ".lnk")
-            {
-                // string[] file = { "A:\\Desktop\\qwqqwww.svg", "A:\\Desktop\\dwadwwda.svg" };
-
-                // 为每个路径添加双引号并用空格分隔
-                string arguments = string.Join(" ", files.Select(f => $"\"{f}\""));
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = @iconData.Path,
-                    Arguments = arguments,
-                    UseShellExecute = true
-                };
-                Process.Start(startInfo);
-            }
-            else if (Directory.Exists(iconData.Path))
-            {
-                Debug.WriteLine("wj");
-            }
-            // Handle the dropped file
-            // MessageBox.Show(file);
+            model.IconVisualSize = IconImage.ActualWidth;
+            model.IconVisualTop = IconImage.TranslatePoint(new Point(0, 0), this).Y;
         }
-
-        e.Handled = true;
-    }
-
-    private void UserControl_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
-    {
-        //if(e.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
-        //{
-        //    var dragData = new DataObject(DataFormats.FileDrop, new string[] { "A:\\7-Zip\\History.txt" });
-        //    DragDrop.DoDragDrop(this, dragData, DragDropEffects.Copy);
-        //    // Handle mouse move event
-        //    // For example, initiate drag-and-drop operation
-        //    // MessageBox.Show("Mouse moved with left button pressed");
-        //}
+        catch
+        {
+            // 视觉树重建的瞬间可能取不到坐标，下一次布局会补上。
+        }
     }
 }

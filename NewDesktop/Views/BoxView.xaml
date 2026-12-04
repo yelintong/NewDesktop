@@ -68,8 +68,7 @@
                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                       ScrollViewer.VerticalScrollBarVisibility="Disabled"
                       BorderBrush="{x:Null}"
-                      dd:IconDragDropBehavior.IsEnabled="true"
-                      dd:IconDragDropBehavior.DropHandler="{Binding HandleDropCommand}">
+                      dd:IconDragDropBehavior.IsEnabled="true">
 
                 <i:Interaction.Behaviors>
                     <behaviors:ContextMenuBehavior/>
